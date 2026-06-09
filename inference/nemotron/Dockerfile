@@ -4,7 +4,10 @@ FROM ${NEMOTRON_BASE}
 
 ENV PIP_DISABLE_PIP_VERSION_CHECK=1 \
     PYTHONUNBUFFERED=1 \
-    PYTORCH_ENABLE_MPS_FALLBACK=1
+    PYTORCH_ENABLE_MPS_FALLBACK=1 \
+    PIP_TRUSTED_HOST="pypi.org pypi.python.org files.pythonhosted.org download.pytorch.org download-r2.pytorch.org" \
+    CURL_CA_BUNDLE="" \
+    REQUESTS_CA_BUNDLE=""
 
 RUN apt-get update && \
     apt-get install -y --no-install-recommends \
@@ -28,10 +31,13 @@ COPY requirements.txt .
 ARG TORCH_INDEX_URL=https://download.pytorch.org/whl/cpu
 
 RUN --mount=type=cache,target=/root/.cache/pip \
-    python3 -m pip install --upgrade pip setuptools wheel \
+    python3 -m pip config set global.cert /etc/ssl/certs/ca-certificates.crt || true \
+    && python3 -m pip config set global.trusted-host "pypi.org pypi.python.org files.pythonhosted.org download.pytorch.org download-r2.pytorch.org" \
+    && python3 -m pip install --upgrade pip setuptools wheel \
     && python3 -m pip install --index-url ${TORCH_INDEX_URL} torch torchaudio \
     && python3 -m pip install -r requirements.txt \
-    && python3 -m pip install "nemo-toolkit[asr]" huggingface_hub
+    && python3 -m pip install "nemo-toolkit[asr]" huggingface_hub \
+    && python3 -m pip uninstall -y hf-xet || true
 
 COPY server.py .
 

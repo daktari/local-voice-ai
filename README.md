@@ -11,8 +11,8 @@ This repo contains everything needed to run a real-time AI voice assistant local
 
 - **LiveKit** for WebRTC realtime audio + rooms.
 - **LiveKit Agents (Python)** to orchestrate the STT → LLM → TTS pipeline.
-- **Nemotron Speech (default)** for speech-to-text, exposed via an OpenAI-compatible API.
-- **Whisper (via VoxBox)** as an optional fallback STT backend.
+- **Whisper (via faster-whisper)** for local speech-to-text, exposed via an OpenAI-compatible API.
+- **Nemotron Speech** as an optional STT backend.
 - **llama.cpp (llama-server)** for running local LLMs (OpenAI-compatible API).
 - **Kokoro** for text-to-speech voice synthesis.
 - **Next.js + Tailwind** frontend UI.
@@ -29,7 +29,7 @@ Windows:
 
 Mac / Linux:
 ```bash
-chmod +x filename.sh
+chmod +x compose-up.sh
 ./compose-up.sh
 ```
 
@@ -40,8 +40,8 @@ Once it's up, visit [http://localhost:3000](http://localhost:3000) in your brows
 - The LLM runs via `llama-server` and auto-downloads from Hugging Face on first boot (no manual model download needed).
 - The default repo is `unsloth/Qwen3-4B-Instruct-2507-GGUF` (change `LLAMA_HF_REPO` to use a different model or quant).
 - The API exposes the model under an alias (default `qwen3-4b` via `LLAMA_MODEL_ALIAS`); the agent uses that via `LLAMA_MODEL`.
-- STT defaults to Nemotron (`NEMOTRON_MODEL_NAME`, `NEMOTRON_MODEL_ID`, `STT_*` env vars).
-- If you switch to Whisper fallback, configure `VOXBOX_HF_REPO_ID` and run compose with `--profile whisper`.
+- STT defaults to Whisper (`WHISPER_MODEL_NAME`, `STT_*` env vars).
+- Nemotron is available as an optional backend with `--profile nemotron`.
 - You can swap out the LLM/STT/TTS URLs to use cloud models if you want (see `livekit_agent/src/agent.py`).
 - The first run downloads a lot of data (often tens of GB) for models and supporting libraries. GPU-enabled images are bigger and take longer.
 - Installing takes a while. On an i9-14900hx it takes about 10 minutes to get everything ready.
@@ -49,7 +49,7 @@ Once it's up, visit [http://localhost:3000](http://localhost:3000) in your brows
 
 ### Startup readiness
 
-`llama_cpp` returns 503s while the model is downloading/loading/warming up. Nemotron also needs startup time on first boot to download weights. The Compose stack includes healthchecks, and `livekit_agent` waits for both `llama_cpp` and `nemotron` to be healthy before starting.
+`llama_cpp` returns 503s while the model is downloading/loading/warming up. Whisper also needs startup time on first boot to download weights. The Compose stack includes healthchecks, and `livekit_agent` waits for both `llama_cpp` and `whisper` to be healthy before starting.
 
 ## Architecture
 
@@ -57,8 +57,8 @@ Each service is containerized and communicates over a shared Docker network:
 
 - `livekit`: WebRTC signaling server
 - `livekit_agent`: Python agent (LiveKit Agents SDK)
-- `nemotron`: Speech-to-text (NVIDIA Nemotron Speech, OpenAI-compatible API)
-- `whisper` (optional profile): Fallback STT backend (VoxBox + Whisper)
+- `whisper`: Speech-to-text (faster-whisper, OpenAI-compatible API)
+- `nemotron` (optional profile): Speech-to-text (NVIDIA Nemotron Speech, OpenAI-compatible API)
 - `llama_cpp`: Local LLM provider (`llama-server`)
 - `kokoro`: TTS engine
 - `frontend`: Next.js client UI
@@ -67,8 +67,8 @@ Each service is containerized and communicates over a shared Docker network:
 
 The agent entrypoint is `livekit_agent/src/agent.py`. It uses the LiveKit Agents OpenAI-compatible plugins to talk to local inference services:
 
-- `openai.STT` → Nemotron by default (configurable via `STT_PROVIDER` / `STT_BASE_URL` / `STT_MODEL`)
-- Optional `whisper` profile can be selected as a fallback STT backend.
+- `openai.STT` → Whisper by default (configurable via `STT_PROVIDER` / `STT_BASE_URL` / `STT_MODEL`)
+- Optional `nemotron` profile can be selected as an alternate STT backend.
 - `openai.LLM` → `llama_cpp` (`llama-server`)
 - `openai.TTS` → the Kokoro container
 - `silero.VAD` for voice activity detection
@@ -107,26 +107,27 @@ The Compose stack runs `llama-server` with `--hf-repo` so models are fetched aut
 
 Models are cached under `inference/llama/models` (mounted into the container as `/models`).
 
-### STT settings (Nemotron default)
+### STT settings (Whisper default)
 
-- `STT_PROVIDER`: `nemotron` (default) or `whisper`
+- `STT_PROVIDER`: `whisper` (default) or `nemotron`
 - `STT_BASE_URL`: OpenAI-compatible STT base URL used by the agent
-- `STT_MODEL`: STT model id (default `nemotron-speech-streaming`)
+- `STT_MODEL`: STT model id (default `Systran/faster-whisper-small`)
 - `STT_API_KEY`: Optional API key for OpenAI-compatible STT servers
+- `WHISPER_MODEL_NAME`: Hugging Face model loaded by the Whisper container
 - `NEMOTRON_MODEL_NAME`: Hugging Face model id loaded by the Nemotron container
 - `NEMOTRON_MODEL_ID`: Model id returned from `/v1/models`
 
-Whisper fallback is available as a profile-only service:
+Nemotron is available as a profile-only service:
 
 ```bash
-docker compose --profile whisper up
+docker compose --profile nemotron up
 ```
 
-When using Whisper fallback, set:
+When using Nemotron, set:
 
-- `STT_PROVIDER=whisper`
-- `STT_BASE_URL=http://whisper:80/v1`
-- `STT_MODEL=Systran/faster-whisper-small` (or your preferred VoxBox model)
+- `STT_PROVIDER=nemotron`
+- `STT_BASE_URL=http://nemotron:8000/v1`
+- `STT_MODEL=nemotron-speech-streaming`
 
 ## Development
 
@@ -162,6 +163,6 @@ docker compose up --build
 - Built with LiveKit: https://livekit.io/
 - Uses LiveKit Agents: https://docs.livekit.io/agents/
 - STT via NVIDIA Nemotron Speech: https://huggingface.co/nvidia/nemotron-speech-streaming-en-0.6b
-- Whisper fallback via VoxBox: https://pypi.org/project/vox-box/
+- Whisper STT via faster-whisper: https://github.com/SYSTRAN/faster-whisper
 - Local LLM via llama.cpp: https://github.com/ggml-org/llama.cpp
 - TTS via Kokoro: https://github.com/remsky/kokoro

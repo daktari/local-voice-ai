@@ -14,6 +14,14 @@ import time
 from contextlib import asynccontextmanager
 from typing import Optional
 
+# Disable SSL verification for corporate proxies/self-signed certificates
+import ssl
+ssl._create_default_https_context = ssl._create_unverified_context
+
+# Also disable SSL verification for requests library (used by huggingface_hub)
+import urllib3
+urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
+
 import numpy as np
 import soundfile as sf
 import torch
@@ -22,6 +30,34 @@ from fastapi import FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.responses import JSONResponse, PlainTextResponse, StreamingResponse
 
 os.environ.setdefault("PYTORCH_ENABLE_MPS_FALLBACK", "1")
+os.environ.setdefault("HF_HUB_DISABLE_EXPERIMENTAL_WARNING", "1")
+os.environ.setdefault("HF_HUB_ENABLE_HF_TRANSFER", "0")  # Disable Rust backend
+
+# Monkey-patch requests to disable SSL verification
+try:
+    import requests
+    from requests import adapters
+    from urllib3.util.ssl_ import create_urllib3_context
+
+    class SSLAdapter(adapters.HTTPAdapter):
+        def init_poolmanager(self, *args, **kwargs):
+            context = create_urllib3_context()
+            context.check_hostname = False
+            context.verify_mode = ssl.CERT_NONE
+            kwargs['ssl_context'] = context
+            return super().init_poolmanager(*args, **kwargs)
+
+    # Monkey-patch the default session
+    original_session = requests.Session
+    def patched_session():
+        session = original_session()
+        session.mount('https://', SSLAdapter())
+        session.verify = False
+        return session
+    requests.Session = patched_session
+    requests.sessions.Session = patched_session
+except Exception as e:
+    logging.warning(f"Failed to monkey-patch requests SSL: {e}")
 
 logger = logging.getLogger("stt-server")
 logging.basicConfig(level=logging.INFO)
